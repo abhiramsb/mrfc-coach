@@ -66,6 +66,7 @@ class EAClient:
             matchType=match_type,
             platform=self.platform,
             clubIds=club_id,
+            maxResultCount=10,  # EA returns only 5 by default; 10 is its cap
         )
 
     async def all_matches(self, club_id):

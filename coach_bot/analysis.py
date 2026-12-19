@@ -53,6 +53,30 @@ def event_count(p, code):
     return total
 
 
+OUR_KEYS = ("playername", "pos", "archetypeid", "rating", "goals", "assists", "shots",
+            "passesmade", "passattempts", "tacklesmade", "tackleattempts", "saves", "mom",
+            "goalsconceded", "redcards", "match_event_aggregate_0", "match_event_aggregate_1",
+            "match_event_aggregate_2", "match_event_aggregate_3")
+OPP_KEYS = ("shots", "goals", "passesmade", "passattempts", "tackleattempts")
+
+
+def match_key(m):
+    return str(m.get("matchId") or f"t{m.get('timestamp')}")
+
+
+def compact_match(m, club_id):
+    """Keep only what summarise() reads, so months of matches stay small."""
+    club_id = str(club_id)
+    ours = m.get("clubs", {}).get(club_id, {})
+    out = {"matchId": match_key(m), "timestamp": m.get("timestamp"),
+           "clubs": {club_id: {"goals": ours.get("goals"), "goalsAgainst": ours.get("goalsAgainst")}},
+           "players": {}}
+    for cid, plist in m.get("players", {}).items():
+        keys = OUR_KEYS if cid == club_id else OPP_KEYS
+        out["players"][cid] = {pid: {k: p[k] for k in keys if k in p} for pid, p in plist.items()}
+    return out
+
+
 def summarise(club_id, matches, members, last_n=15):
     club_id = str(club_id)
     matches = matches[:last_n]

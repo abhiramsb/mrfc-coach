@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from .analysis import summarise
+from .analysis import compact_match, match_key, summarise
 from .coach import Coach
 from .ea_client import EAClient
 from .limits import Limiter, human
@@ -22,6 +22,7 @@ if not CLUB_ID:
 PLATFORM = os.getenv("PLATFORM", "common-gen5")
 TEAM_WINDOW = 24 * 3600          # /coach: once per 24h (team-wide)
 PLAYER_WINDOW = 7 * 24 * 3600    # /coachplayer: once per week per player
+MATCHES_KEEP = 400               # matches we remember ourselves (EA only serves the latest 10)
 TZ = ZoneInfo(os.getenv("COACH_TZ", "Asia/Kolkata"))
 
 
@@ -77,10 +78,12 @@ class CoachCog(commands.Cog):
             self.store.data["cache"] = {}
             await self.store.save()
         self.ready.set()
+        self.collect.start()
         if self.auto_channel_id:
             self.watch.start()
 
     def cog_unload(self):
+        self.collect.cancel()
         self.watch.cancel()
         self._init_task.cancel()
 
@@ -94,8 +97,37 @@ class CoachCog(commands.Cog):
             mem["previous_debrief_date"] = d["last_debrief"]["date"]
         return mem
 
+    async def _ingest(self, fresh):
+        """Merge EA's latest matches into our own history (EA only keeps the newest 10,
+        so a busy night would otherwise be forgotten). Returns all known matches, newest first."""
+        known = {m["matchId"]: m for m in self.store.data.get("matches", [])}
+        added = 0
+        for m in fresh:
+            k = match_key(m)
+            if k not in known:
+                known[k] = compact_match(m, CLUB_ID)
+                added += 1
+        merged = sorted(known.values(), key=lambda m: m.get("timestamp") or 0, reverse=True)[:MATCHES_KEEP]
+        if added:
+            self.store.data["matches"] = merged
+            await self.store.save()
+            print(f"[collect] stored {added} new match(es), {len(merged)} in history")
+        return merged
+
+    @tasks.loop(minutes=20)
+    async def collect(self):
+        """Cheap poll (no LLM tokens) so no game is missed between debriefs."""
+        try:
+            await self._ingest(await self.ea.all_matches(CLUB_ID))
+        except Exception as e:
+            print(f"[collect] failed: {e!r}")
+
+    @collect.before_loop
+    async def _collect_wait(self):
+        await self.bot.wait_until_ready()
+
     async def _summary(self, last_n=15):
-        matches = await self.ea.all_matches(CLUB_ID)
+        matches = await self._ingest(await self.ea.all_matches(CLUB_ID))
         members = await self.ea.member_stats(CLUB_ID)
         return summarise(CLUB_ID, matches, members, last_n), matches
 

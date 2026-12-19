@@ -17,7 +17,7 @@ HISTORY_KEEP = 90
 
 class Store:
     def __init__(self):
-        self.data = {"cache": {}, "history": [], "last_debrief": None}
+        self.data = {"cache": {}, "history": [], "last_debrief": None, "matches": []}
         self.channel = None
         self._last_msg = None
 
