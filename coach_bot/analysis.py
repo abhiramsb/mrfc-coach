@@ -18,22 +18,8 @@ except ValueError:
     ROLE_LABELS = {}
 
 
-# Per-player labels for EA's broad positions, e.g.
-#   PLAYER_ROLES={"prime_echo":{"forward":"winger","midfielder":"CAM"},"SomeStriker":{"forward":"striker"}}
-# EA records wingers as 'forward' and does not say CAM vs other midfield, so this says what each
-# player usually plays in that broad position. Goalkeeper needs no label. Names are case-insensitive.
-try:
-    PLAYER_ROLES = {k.lower(): {a.lower(): b for a, b in v.items()}
-                    for k, v in json.loads(os.getenv("PLAYER_ROLES", "{}") or "{}").items()}
-except (ValueError, AttributeError):
-    PLAYER_ROLES = {}
-
-
 def role_of(p):
     """Role a player actually played in one match."""
-    usual = PLAYER_ROLES.get(str(p.get("playername", "")).lower(), {})
-    if str(p.get("pos", "")).lower() in usual:
-        return usual[str(p.get("pos")).lower()]
     if ROLE_FIELD and str(p.get(ROLE_FIELD)) in ROLE_LABELS:
         return ROLE_LABELS[str(p.get(ROLE_FIELD))]
     return p.get("pos") or "?"
