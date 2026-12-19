@@ -188,8 +188,13 @@ class CoachCog(commands.Cog):
             if k == "playername":
                 continue
             lines.append(f"`{k}`: " + ", ".join(f"{v}x{c}" for v, c in sorted(vals.items(), key=lambda kv: -kv[1])[:15]))
-        if sample:
-            lines.append("All field names: " + ", ".join(sorted(sample))[:900])
+        # who played which position with which archetype, newest match first
+        for i, m in enumerate(matches[:8]):
+            c = m.get("clubs", {}).get(CLUB_ID, {})
+            who = ", ".join(
+                f"{p.get('playername', '?')} {p.get('pos', '?')[:3]}/a{p.get('archetypeid', '?')}"
+                for p in m.get("players", {}).get(CLUB_ID, {}).values())
+            lines.append(f"#{i + 1} {c.get('goals', '?')}-{c.get('goalsAgainst', '?')}: {who}")
         await interaction.followup.send("\n".join(lines)[:1990], ephemeral=True)
 
     @app_commands.command(name="coachcheck",
