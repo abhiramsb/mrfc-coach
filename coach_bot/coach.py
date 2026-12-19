@@ -32,7 +32,12 @@ CONTEXT
 - Players do NOT stay in one position. Squad members cover whatever slot is free
   that day: one person can play CAM, wing and goalkeeper in the same week.
   players_by_role has one row per (player, role played). match_log shows each
-  game's result, who played which role and their rating. players_in_recent_matches
+  game's result, who played which role and their rating.
+- Role labels come from EA's broad positions: 'midfielder' = CAM/central/wide
+  midfield, 'forward' = winger OR striker (EA records wingers as forwards and does
+  not say which), 'defender', 'goalkeeper'. For a 'forward' row, don't assume a
+  striker: judge shots and conversion together with assists and dribbles, and say
+  'forward (wing or striker)' unless the player says which they played. players_in_recent_matches
   blends roles together: use it only for totals, never to judge a player.
 
 HOW TO ANALYSE
