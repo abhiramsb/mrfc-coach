@@ -2,6 +2,29 @@
 from collections import defaultdict
 
 
+import json
+import os
+
+# EA's match data only gives a broad position (goalkeeper/defender/midfielder/forward).
+# If another field in the match data separates e.g. CAM from winger, set ROLE_FIELD to its
+# name and ROLE_LABELS to a JSON map of value -> label, e.g.
+#   ROLE_FIELD=archetypeid  ROLE_LABELS={"12":"CAM","15":"Winger"}
+# Use /coachdata (owner only) to see which fields and values exist. Unmapped values fall
+# back to the broad position, so nothing breaks if the map is incomplete.
+ROLE_FIELD = os.getenv("ROLE_FIELD", "").strip()
+try:
+    ROLE_LABELS = {str(k): v for k, v in json.loads(os.getenv("ROLE_LABELS", "{}") or "{}").items()}
+except ValueError:
+    ROLE_LABELS = {}
+
+
+def role_of(p):
+    """Role a player actually played in one match."""
+    if ROLE_FIELD and str(p.get(ROLE_FIELD)) in ROLE_LABELS:
+        return ROLE_LABELS[str(p.get(ROLE_FIELD))]
+    return p.get("pos") or "?"
+
+
 def _i(v, d=0):
     try:
         return int(float(v))
@@ -35,6 +58,11 @@ def summarise(club_id, matches, members, last_n=15):
     matches = matches[:last_n]
     team = dict(played=0, w=0, d=0, l=0, gf=0, ga=0, clean=0)
     players = defaultdict(lambda: defaultdict(float))
+    by_role = defaultdict(lambda: defaultdict(float))   # (name, role) -> totals
+    match_log = []
+    gk_games = {True: dict(g=0, w=0, d=0, l=0, ga=0, shots_against=0),
+                False: dict(g=0, w=0, d=0, l=0, ga=0, shots_against=0)}
+    by_humans = defaultdict(lambda: dict(g=0, w=0, d=0, l=0, gf=0, ga=0))
     pos_games = defaultdict(lambda: defaultdict(int))
     opp = dict(shots=0, goals=0, pass_made=0, pass_att=0, tackle_att=0)
     ours = dict(shots=0, pass_att=0)
@@ -51,16 +79,47 @@ def summarise(club_id, matches, members, last_n=15):
         team["w"] += gf > ga
         team["d"] += gf == ga
         team["l"] += gf < ga
+        opp_shots_this = 0
         for oid, plist in m.get("players", {}).items():
             if oid == club_id:
                 continue
             for p in plist.values():
+                opp_shots_this += _f(p.get("shots"))
                 opp["shots"] += _f(p.get("shots"))
                 opp["goals"] += _f(p.get("goals"))
                 opp["pass_made"] += _f(p.get("passesmade"))
                 opp["pass_att"] += _f(p.get("passattempts"))
                 opp["tackle_att"] += _f(p.get("tackleattempts"))
-        for p in m.get("players", {}).get(club_id, {}).values():
+        mine = list(m.get("players", {}).get(club_id, {}).values())
+        res = "W" if gf > ga else "D" if gf == ga else "L"
+        has_gk = any(p.get("pos") == "goalkeeper" for p in mine)
+        gb = gk_games[has_gk]
+        gb["g"] += 1
+        gb[res.lower()] += 1
+        gb["ga"] += ga
+        gb["shots_against"] += opp_shots_this
+        hb = by_humans[len(mine)]
+        hb["g"] += 1
+        hb[res.lower()] += 1
+        hb["gf"] += gf
+        hb["ga"] += ga
+        match_log.append({
+            "result": f"{res} {gf}-{ga}",
+            "humans": len(mine),
+            "shots_against": int(opp_shots_this),
+            "lineup": [{"name": p.get("playername", "?"), "role": role_of(p),
+                        "rating": _f(p.get("rating")), "g": _i(p.get("goals")),
+                        "a": _i(p.get("assists"))} for p in mine],
+        })
+        for p in mine:
+            r = by_role[(p.get("playername", "?"), role_of(p))]
+            r["games"] += 1
+            r["dribbles_done"] += event_count(p, CODE_DRIBBLES_COMPLETED)
+            r["rating_sum"] += _f(p.get("rating"))
+            for k in ("goals", "assists", "shots", "passesmade", "passattempts",
+                      "tacklesmade", "tackleattempts", "saves", "mom",
+                      "goalsconceded"):
+                r[k] += _f(p.get(k))
             players[p.get("playername", "?")]["dribbles_done"] += event_count(
                 p, CODE_DRIBBLES_COMPLETED)
             ours["shots"] += _f(p.get("shots"))
@@ -75,13 +134,9 @@ def summarise(club_id, matches, members, last_n=15):
             s["rating_sum"] += _f(p.get("rating"))
             pos_games[n][p.get("pos", "?")] += 1
 
-    rows = []
-    for n, s in players.items():
-        g = s["games"]
-        rows.append({
-            "name": n,
+    def build_row(s, g):
+        row = {
             "games": int(g),
-            "main_pos": max(pos_games[n], key=pos_games[n].get),
             "goals": int(s["goals"]),
             "assists": int(s["assists"]),
             "shots": int(s["shots"]),
@@ -93,8 +148,26 @@ def summarise(club_id, matches, members, last_n=15):
             "saves": int(s["saves"]),
             "mom": int(s["mom"]),
             "avg_rating": round(s["rating_sum"] / g, 2),
-        })
+        }
+        faced = s["saves"] + s["goalsconceded"]
+        if s["saves"] or s["goalsconceded"]:  # goalkeeper numbers
+            row["saves_per_game"] = round(s["saves"] / g, 1)
+            row["goals_conceded_per_game"] = round(s["goalsconceded"] / g, 1)
+            row["save_pct"] = round(100 * s["saves"] / faced) if faced else None
+        return row
+
+    rows = []
+    for n, s in players.items():
+        g = s["games"]
+        rows.append({"name": n, "main_pos": max(pos_games[n], key=pos_games[n].get),
+                     **build_row(s, g)})
     rows.sort(key=lambda r: -r["games"])
+
+    # the same stats split by the role each player actually played (a player who
+    # played CAM, wing and GK gets one row per role, so numbers are never blended)
+    roles_rows = [{"name": n, "role": role, **build_row(s, s["games"])}
+                  for (n, role), s in by_role.items()]
+    roles_rows.sort(key=lambda r: (r["name"], -r["games"]))
 
     pos_count = {}
     for r in rows:
@@ -115,7 +188,24 @@ def summarise(club_id, matches, members, last_n=15):
         "opp_pass_pct": round(100 * opp["pass_made"] / opp["pass_att"]) if opp["pass_att"] else None,
         "opp_tackle_attempts_per_game": round(opp["tackle_att"] / g),
     }
+    def split(b):
+        gg = b["g"] or 1
+        out = {k: b[k] for k in b}
+        out["goals_against_per_game"] = round(b["ga"] / gg, 2)
+        if "shots_against" in b:
+            out["shots_against_per_game"] = round(b["shots_against"] / gg, 1)
+            out["goals_per_shot_against_pct"] = (
+                round(100 * b["ga"] / b["shots_against"]) if b["shots_against"] else None)
+        return out
+
     return {
+        "players_by_role": roles_rows,
+        "match_log": match_log,
+        "human_goalkeeper_split": {
+            "games_with_human_gk": split(gk_games[True]),
+            "games_with_ai_gk": split(gk_games[False]),
+        },
+        "results_by_number_of_humans": {str(k): split(v) for k, v in sorted(by_humans.items())},
         "recruitment_needs": recruitment_needs,
         "opponent_context": opponent_context,
         "team_last_matches": team,

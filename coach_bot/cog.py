@@ -29,6 +29,26 @@ CAPTAIN_ROLE = os.getenv("CAPTAIN_ROLE", "MRFC Captain")
 SQUAD_ROLE = os.getenv("SQUAD_ROLE", "MRFC Squad")
 
 
+def chunks(text, size=1900):
+    """Split a long report on paragraph/line boundaries into Discord-sized messages."""
+    out, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > size:  # one huge line: hard split
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(line[:size])
+            line = line[size:]
+        if len(cur) + len(line) + 1 > size:
+            out.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        out.append(cur)
+    return out
+
+
 class CoachCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -92,9 +112,12 @@ class CoachCog(commands.Cog):
         await self.ready.wait()
         cached, left = (None, 0) if owner else self.limits.get("team", TEAM_WINDOW)
         if cached:
-            return await interaction.followup.send(
-                f"{cached[:1850]}\n\n*Latest team report (limit: once per 24h). "
-                f"New one in {human(left)}.*")
+            parts = chunks(cached)
+            parts[-1] += (f"\n\n*Latest team report (limit: once per 24h). "
+                          f"New one in {human(left)}.*")
+            for part in parts:
+                await interaction.followup.send(part[:2000])
+            return
         try:
             summary, _ = await self._summary(max(3, min(matches, 40)))
             summary["coach_memory"] = self._memory()
@@ -103,7 +126,8 @@ class CoachCog(commands.Cog):
             return await interaction.followup.send(f"Couldn't fetch/coach: `{e}`")
         if not owner:
             await self.limits.put("team", text)
-        await interaction.followup.send(text[:1990])
+        for part in chunks(text):
+            await interaction.followup.send(part)
 
     @app_commands.command(name="coachplayer", description="Coach one player")
     @app_commands.describe(player="EA gamertag (as shown in the club)")
@@ -117,9 +141,12 @@ class CoachCog(commands.Cog):
         key = "player:" + player.strip().lower()
         cached, left = (None, 0) if owner else self.limits.get(key, PLAYER_WINDOW)
         if cached:
-            return await interaction.followup.send(
-                f"{cached[:1850]}\n\n*Latest report for {player} (limit: once per week "
-                f"per player). New one in {human(left)}.*")
+            parts = chunks(cached)
+            parts[-1] += (f"\n\n*Latest report for {player} (limit: once per week "
+                          f"per player). New one in {human(left)}.*")
+            for part in parts:
+                await interaction.followup.send(part[:2000])
+            return
         try:
             summary, _ = await self._summary()
             summary["coach_memory"] = self._memory()
@@ -130,7 +157,40 @@ class CoachCog(commands.Cog):
             return await interaction.followup.send(f"No data found for `{player}`.")
         if not owner:
             await self.limits.put(key, text)
-        await interaction.followup.send(text[:1990])
+        for part in chunks(text):
+            await interaction.followup.send(part)
+
+    @app_commands.command(name="coachdata",
+                          description="Owner only: show which role fields EA's match data has")
+    async def coach_data(self, interaction: discord.Interaction):
+        if not await self.bot.is_owner(interaction.user):
+            return await interaction.response.send_message("Owner only.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            matches = (await self.ea.all_matches(CLUB_ID))[:15]
+        except Exception as e:
+            return await interaction.followup.send(f"Couldn't fetch: `{e}`", ephemeral=True)
+        seen, sample = {}, None
+        for m in matches:
+            for p in m.get("players", {}).get(CLUB_ID, {}).values():
+                sample = sample or p
+                for k, v in p.items():
+                    if isinstance(v, (str, int)) and not k.startswith("match_event") \
+                            and k in ("pos", "position", "archetypeid", "posSorted",
+                                      "teamside", "class", "playername") or \
+                            "pos" in k.lower() or "arche" in k.lower() or "role" in k.lower():
+                        seen.setdefault(k, {}).setdefault(str(v), 0)
+                        seen[k][str(v)] += 1
+        lines = [f"Matches checked: {len(matches)}",
+                 "Position/role-like fields (value: count). Use these to set ROLE_FIELD and "
+                 "ROLE_LABELS so CAM and wingers are told apart:"]
+        for k, vals in seen.items():
+            if k == "playername":
+                continue
+            lines.append(f"`{k}`: " + ", ".join(f"{v}x{c}" for v, c in sorted(vals.items(), key=lambda kv: -kv[1])[:15]))
+        if sample:
+            lines.append("All field names: " + ", ".join(sorted(sample))[:900])
+        await interaction.followup.send("\n".join(lines)[:1990], ephemeral=True)
 
     @app_commands.command(name="coachcheck",
                           description="Owner only: check the coach's channel/LLM setup")
@@ -204,20 +264,24 @@ class CoachCog(commands.Cog):
         day = summarise(CLUB_ID, recent, {"members": []}, last_n=len(recent))
         day["season_context"] = summary["team_last_matches"]
         day["alltime_member_stats"] = summary["alltime_member_stats"]
+        day["season_players_by_role"] = summary["players_by_role"]  # long-run form per role
         day["coach_memory"] = self._memory()
         text = await self.coach.team_report(
             day, "Daily debrief of the matches played in the last 24 hours.")
-        await ch.send(text[:1990])
+        for part in chunks(text):
+            await ch.send(part)
         today = datetime.datetime.now(TZ).date().isoformat()
         await self.store.add_snapshot({
             "date": today,
             "record": day["team_last_matches"],
-            "players": [{k: r[k] for k in (
-                "name", "games", "goals", "assists", "pass_pct", "shot_conv_pct",
-                "tackle_pct", "dribbles_completed_per_game", "avg_rating")}
-                for r in day["players_in_recent_matches"]],
+            "players": [{k: r.get(k) for k in (
+                "name", "role", "games", "goals", "assists", "pass_pct", "shot_conv_pct",
+                "tackle_pct", "dribbles_completed_per_game", "avg_rating",
+                "save_pct", "goals_conceded_per_game")}
+                for r in day["players_by_role"]],
+            "gk_split": day["human_goalkeeper_split"],
         })
-        self.store.data["last_debrief"] = {"date": today, "text": text[:1500]}
+        self.store.data["last_debrief"] = {"date": today, "text": text[:3500]}
         await self.store.save()
 
     @watch.before_loop
