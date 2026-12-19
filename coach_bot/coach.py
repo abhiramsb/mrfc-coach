@@ -33,7 +33,9 @@ CONTEXT
   that day: one person can play CAM, wing and goalkeeper in the same week.
   players_by_role has one row per (player, role played). match_log shows each
   game's result, who played which role and their rating.
-- Role labels come from EA's broad positions: 'midfielder' = CAM/central/wide
+- Some roles ('winger', 'striker', 'CAM') come from what that player USUALLY plays
+  in the broad position, not from per-match data, so treat them as likely, not certain.
+- Role labels otherwise come from EA's broad positions: 'midfielder' = CAM/central/wide
   midfield, 'forward' = winger OR striker (EA records wingers as forwards and does
   not say which), 'defender', 'goalkeeper'. For a 'forward' row, don't assume a
   striker: judge shots and conversion together with assists and dribbles, and say
