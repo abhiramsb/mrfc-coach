@@ -57,7 +57,7 @@ OUR_KEYS = ("playername", "pos", "archetypeid", "rating", "goals", "assists", "s
             "passesmade", "passattempts", "tacklesmade", "tackleattempts", "saves", "mom",
             "goalsconceded", "redcards", "match_event_aggregate_0", "match_event_aggregate_1",
             "match_event_aggregate_2", "match_event_aggregate_3")
-OPP_KEYS = ("shots", "goals", "passesmade", "passattempts", "tackleattempts")
+OPP_KEYS = ("shots", "goals", "passesmade", "passattempts", "tackleattempts", "pos")
 
 
 def match_key(m):
@@ -87,6 +87,8 @@ def summarise(club_id, matches, members, last_n=15):
     gk_games = {True: dict(g=0, w=0, d=0, l=0, ga=0, shots_against=0),
                 False: dict(g=0, w=0, d=0, l=0, ga=0, shots_against=0)}
     by_humans = defaultdict(lambda: dict(g=0, w=0, d=0, l=0, gf=0, ga=0))
+    by_matchup = defaultdict(lambda: dict(g=0, w=0, d=0, l=0, gf=0, ga=0))   # "3v4" = us v them
+    by_edge = defaultdict(lambda: dict(g=0, w=0, d=0, l=0, gf=0, ga=0))      # outnumbered/even/outnumbering
     pos_games = defaultdict(lambda: defaultdict(int))
     opp = dict(shots=0, goals=0, pass_made=0, pass_att=0, tackle_att=0)
     ours = dict(shots=0, pass_att=0)
@@ -104,10 +106,14 @@ def summarise(club_id, matches, members, last_n=15):
         team["d"] += gf == ga
         team["l"] += gf < ga
         opp_shots_this = 0
+        opp_n = 0
+        opp_pos = defaultdict(int)
         for oid, plist in m.get("players", {}).items():
             if oid == club_id:
                 continue
+            opp_n += len(plist)
             for p in plist.values():
+                opp_pos[p.get("pos") or "?"] += 1
                 opp_shots_this += _f(p.get("shots"))
                 opp["shots"] += _f(p.get("shots"))
                 opp["goals"] += _f(p.get("goals"))
@@ -127,9 +133,19 @@ def summarise(club_id, matches, members, last_n=15):
         hb[res.lower()] += 1
         hb["gf"] += gf
         hb["ga"] += ga
+        edge = ("outnumbered" if len(mine) < opp_n else
+                "outnumbering" if len(mine) > opp_n else "even")
+        for bucket, key in ((by_matchup, f"{len(mine)}v{opp_n}"), (by_edge, edge)):
+            bucket[key]["g"] += 1
+            bucket[key][res.lower()] += 1
+            bucket[key]["gf"] += gf
+            bucket[key]["ga"] += ga
         match_log.append({
             "result": f"{res} {gf}-{ga}",
             "humans": len(mine),
+            "opponent_humans": opp_n,
+            "human_edge": edge,
+            "opponent_human_positions": dict(opp_pos),
             "shots_against": int(opp_shots_this),
             "lineup": [{"name": p.get("playername", "?"), "role": role_of(p),
                         "rating": _f(p.get("rating")), "g": _i(p.get("goals")),
@@ -230,6 +246,8 @@ def summarise(club_id, matches, members, last_n=15):
             "games_with_ai_gk": split(gk_games[False]),
         },
         "results_by_number_of_humans": {str(k): split(v) for k, v in sorted(by_humans.items())},
+        "results_by_human_matchup": {k: split(v) for k, v in sorted(by_matchup.items())},
+        "results_by_human_edge": {k: split(v) for k, v in by_edge.items()},
         "recruitment_needs": recruitment_needs,
         "opponent_context": opponent_context,
         "team_last_matches": team,

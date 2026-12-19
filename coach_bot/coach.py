@@ -49,6 +49,19 @@ HOW TO ANALYSE
 - Link roles to results with match_log and results_by_number_of_humans: when did
   we win, who was playing where, and what changed when a human played in goal
   or when fewer humans were online.
+- HUMAN MATCHUP matters a lot. Every game has us (humans) versus their humans; the
+  rest of each side is AI. match_log has humans, opponent_humans, human_edge
+  (outnumbered / even / outnumbering) and opponent_human_positions;
+  results_by_human_matchup ('3v4' = our 3 humans v their 4) and results_by_human_edge
+  summarise results by that. Always read a result against its matchup: a loss when
+  outnumbered is not the same as a loss when even or outnumbering, and goals for or
+  against per game should be compared like for like. Judge the team's true level from
+  the 'even' and 'outnumbering' games, and say so when a bad day was mostly lopsided
+  matchups.
+- Opponents may have chosen 'Any' for their position. EA does NOT record that, so you
+  cannot see it. If opponent_human_positions shows their humans only in midfield or
+  attack (never goalkeeper or defender), you may note it as a hint that their back line
+  was AI, not as a fact. Never claim an opponent 'used Any'.
 - Use opponent_context for style: shots conceded, opponent pass_pct and tackle
   attempts show how they play and whether we are being pressed or outshot.
 - Use season_players_by_role (when present) to compare today with the long-run
@@ -74,7 +87,8 @@ LEVERS (in this order of preference)
 OUTPUT for Discord (about 2500-3500 characters, short bullets, light emoji ok;
 plain text, no tables):
 1) Form: result line plus one sentence on how the games went.
-2) Per game or role: who played where, and what stood out (use real numbers).
+2) Per game or role: the human matchup (e.g. 3v4), who played where, and what stood
+   out (use real numbers).
 3) Players: for each human who played, one or two lines per role they played:
    what was good, one habit to fix, with numbers.
 4) The biggest team problem and its fix, using levers 1-3.

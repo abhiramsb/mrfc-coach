@@ -101,17 +101,20 @@ class CoachCog(commands.Cog):
         """Merge EA's latest matches into our own history (EA only keeps the newest 10,
         so a busy night would otherwise be forgotten). Returns all known matches, newest first."""
         known = {m["matchId"]: m for m in self.store.data.get("matches", [])}
-        added = 0
+        added = changed = 0
         for m in fresh:
             k = match_key(m)
+            c = compact_match(m, CLUB_ID)  # also refreshes stored copies when we start keeping more fields
             if k not in known:
-                known[k] = compact_match(m, CLUB_ID)
                 added += 1
+            elif known[k] != c:
+                changed += 1
+            known[k] = c
         merged = sorted(known.values(), key=lambda m: m.get("timestamp") or 0, reverse=True)[:MATCHES_KEEP]
-        if added:
+        if added or changed:
             self.store.data["matches"] = merged
             await self.store.save()
-            print(f"[collect] stored {added} new match(es), {len(merged)} in history")
+            print(f"[collect] stored {added} new, refreshed {changed}, {len(merged)} in history")
         return merged
 
     @tasks.loop(minutes=20)
@@ -317,6 +320,7 @@ class CoachCog(commands.Cog):
                 "save_pct", "goals_conceded_per_game")}
                 for r in day["players_by_role"]],
             "gk_split": day["human_goalkeeper_split"],
+            "by_human_edge": day["results_by_human_edge"],
         })
         self.store.data["last_debrief"] = {"date": today, "text": text[:3500]}
         await self.store.save()
