@@ -158,7 +158,7 @@ class CoachCog(commands.Cog):
             summary["coach_memory"] = self._memory()
             text = await self.coach.team_report(summary, question)
         except Exception as e:
-            return await interaction.followup.send(f"Couldn't fetch/coach: `{e}`")
+            return await interaction.followup.send(f"Couldn't fetch/coach: `{type(e).__name__}: {e}`")
         if not owner:
             await self.limits.put("team", text)
         for part in chunks(text):
@@ -187,7 +187,7 @@ class CoachCog(commands.Cog):
             summary["coach_memory"] = self._memory()
             text = await self.coach.player_report(summary, player)
         except Exception as e:
-            return await interaction.followup.send(f"Couldn't fetch/coach: `{e}`")
+            return await interaction.followup.send(f"Couldn't fetch/coach: `{type(e).__name__}: {e}`")
         if not text:
             return await interaction.followup.send(f"No data found for `{player}`.")
         if not owner:
@@ -280,7 +280,7 @@ class CoachCog(commands.Cog):
             summary, matches = await self._summary()
         except Exception as e:
             print(f"[debrief] stats fetch failed: {e}")
-            return await ch.send(f"Daily debrief failed: `{e}`")
+            return await ch.send(f"Daily debrief failed: `{type(e).__name__}: {e}`")
         cutoff = time.time() - 24 * 3600
         recent = [m for m in matches if m.get("timestamp", 0) >= cutoff]
         if not recent:
@@ -291,7 +291,7 @@ class CoachCog(commands.Cog):
             await self._debrief(ch, summary, recent)
         except Exception as e:
             print(f"[debrief] failed: {e!r}")
-            await ch.send(f"Daily debrief failed: `{e}`")
+            await ch.send(f"Daily debrief failed: `{type(e).__name__}: {e}`")
 
     @watch.error
     async def _watch_error(self, error):

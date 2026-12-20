@@ -138,29 +138,37 @@ class Coach:
         url = f"{self.base_url}/chat/completions"
         last = None
         async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=90)) as http:
+                timeout=aiohttp.ClientTimeout(total=240)) as http:
             for attempt in range(3):
-                async with http.post(url, json=body, headers=headers) as r:
-                    if r.status in (429, 500, 502, 503):
-                        last = f"{r.status} from {self.provider}"
-                        await asyncio.sleep(5 * (attempt + 1))
-                        continue
-                    data = await r.json(content_type=None)
-                    if r.status != 200:
-                        raise RuntimeError(
-                            f"{self.provider} error {r.status}: "
-                            f"{str(data)[:200]}")
-                    choice = data["choices"][0]
-                    text = (choice["message"].get("content") or "").strip()
-                    if choice.get("finish_reason") == "length":
-                        text += "\n\n_(reply was cut off by the model's token limit)_"
-                    if not text:
-                        raise RuntimeError(f"{self.provider} returned empty text")
-                    return text
-        raise RuntimeError(f"{last} (free-tier limit? try again later)")
+                try:
+                    async with http.post(url, json=body, headers=headers) as r:
+                        status = r.status
+                        raw = await r.text()
+                except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+                    last = f"{type(e).__name__} talking to {self.provider}"
+                    await asyncio.sleep(5 * (attempt + 1))
+                    continue
+                if status in (429, 500, 502, 503, 504):
+                    last = f"{status} from {self.provider}"
+                    await asyncio.sleep(5 * (attempt + 1))
+                    continue
+                try:
+                    data = json.loads(raw)
+                except ValueError:
+                    raise RuntimeError(f"{self.provider} sent non-JSON ({status}): {raw[:150]}")
+                if status != 200:
+                    raise RuntimeError(f"{self.provider} error {status}: {str(data)[:200]}")
+                choice = data["choices"][0]
+                text = (choice["message"].get("content") or "").strip()
+                if choice.get("finish_reason") == "length":
+                    text += "\n\n_(reply was cut off by the model's token limit)_"
+                if not text:
+                    raise RuntimeError(f"{self.provider} returned empty text")
+                return text
+        raise RuntimeError(f"{last} after 3 tries (provider slow or free-tier limit; try again later)")
 
     async def team_report(self, summary, question=None):
-        user = "Team stats JSON:\n" + json.dumps(summary, indent=1)[:30000]
+        user = "Team stats JSON:\n" + json.dumps(summary, separators=(",", ":"))[:60000]
         if question:
             user += f"\n\nCaptain's question: {question}"
         return await self._chat(user, 1600)
@@ -185,4 +193,4 @@ class Coach:
             "Give strengths, weaknesses and 2 habits per role to improve WITHIN that "
             "role; never tell them to give up a preferred position, and say which "
             "role the numbers suit best. Note how the team formation could help.\n"
-            + json.dumps(payload, indent=1), 1000)
+            + json.dumps(payload, separators=(",", ":")), 1000)
