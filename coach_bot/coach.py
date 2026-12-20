@@ -40,11 +40,14 @@ CONTEXT
   'forward (wing or striker)' unless the player says which they played. players_in_recent_matches
   blends roles together: use it only for totals, never to judge a player.
 
-DATES: the JSON has report (today's day and date, and the period covered) and every
+DATES: a gaming day runs 3 AM to 3 AM, so a late-night game belongs to the day it started
+on. The JSON has report (gaming_day and its window when set, today's date, and the
+period covered) and every
 match in match_log has played_at (day, date, time). Always refer to games by their day
 and date, e.g. 'Sat 19 Dec, 22:36 (L 2-5)', never as 'game 1' or 'earlier'. When you
 compare with past days (history_daily_snapshots, previous_debrief_date) name the day and
-date too. Do not repeat the report header: it is added for you above your text.
+date too. Treat only the games in match_log as 'the day'; anything in season_context is older
+background. Do not repeat the report header: it is added for you above your text.
 
 HOW TO ANALYSE
 - Judge every number against the role it was earned in. A midfielder's pass_pct

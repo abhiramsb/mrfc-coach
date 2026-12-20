@@ -1,7 +1,6 @@
 import asyncio
 import datetime
 import os
-import time
 from zoneinfo import ZoneInfo
 
 import discord
@@ -34,19 +33,53 @@ def _fmt(ts):
     return datetime.datetime.fromtimestamp(ts, TZ).strftime("%a %d %b %H:%M")
 
 
-def report_info(matches):
-    """Today's day/date and the span of games, in the club's timezone."""
+DAY_START_HOUR = 3   # a gaming day runs 3 AM to 3 AM
+
+
+def day_window(days_ago=0, at=None):
+    """The last *finished* gaming day (3 AM to 3 AM, club timezone).
+
+    days_ago=0 is the most recent finished one, 1 the one before, and so on.
+    Returns (start_ts, end_ts, start_dt, end_dt)."""
+    now = at or datetime.datetime.now(TZ)
+    end = now.replace(hour=DAY_START_HOUR, minute=0, second=0, microsecond=0)
+    if now < end:
+        end -= datetime.timedelta(days=1)
+    end -= datetime.timedelta(days=days_ago)
+    start = end - datetime.timedelta(days=1)
+    return start.timestamp(), end.timestamp(), start, end
+
+
+def in_window(matches, start_ts, end_ts):
+    return [m for m in matches if start_ts <= m.get("timestamp", 0) < end_ts]
+
+
+def report_info(matches, window=None):
+    """Day/date and the span of games, in the club's timezone."""
     now = datetime.datetime.now(TZ)
     ts = [m["timestamp"] for m in matches if m.get("timestamp")]
     zone = now.strftime("%Z") or str(TZ)
     span = f"{_fmt(min(ts))} to {_fmt(max(ts))} {zone}" if ts else "no games"
-    return {"today": now.strftime("%A, %d %B %Y"), "time_now": now.strftime("%H:%M ") + zone,
+    info = {"today": now.strftime("%A, %d %B %Y"), "time_now": now.strftime("%H:%M ") + zone,
             "games_covered": len(matches), "period": span}
+    if window:
+        a, b = window[2], window[3]
+        info["gaming_day"] = a.strftime("%A, %d %B %Y")
+        info["gaming_day_window"] = (f"{a.strftime('%a %d %b %H:%M')} to "
+                                     f"{b.strftime('%a %d %b %H:%M')} {zone}")
+        info["note"] = ("A gaming day runs 3 AM to 3 AM. The report covers that one finished "
+                        "day only; games after it are not included.")
+    return info
 
 
-def header(label, matches):
-    i = report_info(matches)
-    return f"\U0001F4C5 **{label} \u2014 {i['today']}**\n\U0001F3AE {i['games_covered']} games \u00b7 {i['period']}\n\n"
+def header(label, matches, window=None):
+    i = report_info(matches, window)
+    if window:
+        top = (f"\U0001F4C5 **{label} \u2014 {i['gaming_day']}**\n"
+               f"\U0001F55B Gaming day: {i['gaming_day_window']}\n")
+    else:
+        top = f"\U0001F4C5 **{label} \u2014 {i['today']}**\n"
+    return top + f"\U0001F3AE {i['games_covered']} games \u00b7 {i['period']}\n\n"
 
 
 def chunks(text, size=1900):
@@ -221,25 +254,26 @@ class CoachCog(commands.Cog):
 
     @app_commands.command(name="debrief",
                           description="Owner only: run the daily debrief now")
-    @app_commands.describe(hours="How many hours back to cover (default 24, max 168)",
+    @app_commands.describe(days_ago="0 = last finished gaming day (3 AM to 3 AM), 1 = the day before, ... (max 6)",
                            here="Post in this channel instead of the debrief channel")
-    async def debrief_cmd(self, interaction: discord.Interaction, hours: int = 24,
+    async def debrief_cmd(self, interaction: discord.Interaction, days_ago: int = 0,
                           here: bool = False):
         if not await self.bot.is_owner(interaction.user):
             return await interaction.response.send_message("Owner only.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         await self.ready.wait()
-        hours = max(1, min(hours, 168))
+        days_ago = max(0, min(days_ago, 6))
         try:
             summary, matches = await self._summary()
         except Exception as e:
             return await interaction.followup.send(
                 f"Couldn't fetch matches: `{type(e).__name__}: {e}`", ephemeral=True)
-        cutoff = time.time() - hours * 3600
-        recent = [m for m in matches if m.get("timestamp", 0) >= cutoff]
+        window = day_window(days_ago)
+        recent = in_window(matches, window[0], window[1])
         if not recent:
             return await interaction.followup.send(
-                f"No games in the last {hours}h, nothing to debrief.", ephemeral=True)
+                f"No games in that gaming day ({window[2].strftime('%a %d %b %H:%M')} to "
+                f"{window[3].strftime('%a %d %b %H:%M')}), nothing to debrief.", ephemeral=True)
         ch = interaction.channel
         if self.auto_channel_id and not here:
             try:
@@ -249,8 +283,7 @@ class CoachCog(commands.Cog):
                     f"Can't reach the debrief channel ({type(e).__name__}); retry with here:True.",
                     ephemeral=True)
         try:
-            await self._debrief(ch, summary, recent,
-                                "Daily debrief" if hours == 24 else f"Debrief (last {hours}h)")
+            await self._debrief(ch, summary, recent, window=window)
         except Exception as e:
             return await interaction.followup.send(
                 f"Debrief failed: `{type(e).__name__}: {e}`", ephemeral=True)
@@ -330,7 +363,7 @@ class CoachCog(commands.Cog):
 
     @tasks.loop(time=datetime.time(hour=3, minute=0, tzinfo=TZ))
     async def watch(self):
-        """Once a day, at 3 AM (IST by default): debrief the last 24h."""
+        """Once a day, at 3 AM (IST by default): debrief the gaming day that just ended."""
         ch = self.bot.get_channel(self.auto_channel_id)
         if not ch:
             try:
@@ -343,14 +376,15 @@ class CoachCog(commands.Cog):
         except Exception as e:
             print(f"[debrief] stats fetch failed: {e}")
             return await ch.send(f"Daily debrief failed: `{type(e).__name__}: {e}`")
-        cutoff = time.time() - 24 * 3600
-        recent = [m for m in matches if m.get("timestamp", 0) >= cutoff]
+        # the loop can fire a hair before 03:00:00; nudge so the day that just ended counts
+        window = day_window(at=datetime.datetime.now(TZ) + datetime.timedelta(minutes=2))
+        recent = in_window(matches, window[0], window[1])
         if not recent:
-            print("[debrief] no matches in last 24h, staying quiet")
+            print("[debrief] no matches in the finished gaming day, staying quiet")
             return  # nothing played, stay quiet
-        print(f"[debrief] {len(recent)} matches in last 24h, generating")
+        print(f"[debrief] {len(recent)} matches in the finished gaming day, generating")
         try:
-            await self._debrief(ch, summary, recent)
+            await self._debrief(ch, summary, recent, window=window)
         except Exception as e:
             print(f"[debrief] failed: {e!r}")
             await ch.send(f"Daily debrief failed: `{type(e).__name__}: {e}`")
@@ -362,18 +396,18 @@ class CoachCog(commands.Cog):
         if not self.watch.is_running():
             self.watch.restart()
 
-    async def _debrief(self, ch, summary, recent, label="Daily debrief"):
+    async def _debrief(self, ch, summary, recent, label="Daily debrief", window=None):
         day = summarise(CLUB_ID, recent, {"members": []}, last_n=len(recent))
-        day["report"] = report_info(recent)
+        day["report"] = report_info(recent, window)
         day["season_context"] = summary["team_last_matches"]
         day["alltime_member_stats"] = summary["alltime_member_stats"]
         day["season_players_by_role"] = summary["players_by_role"]  # long-run form per role
         day["coach_memory"] = self._memory()
-        text = header(label, recent) + await self.coach.team_report(
-            day, "Daily debrief of the matches played in the period covered (see report).")
+        text = header(label, recent, window) + await self.coach.team_report(
+            day, "Daily debrief of the matches played in the gaming day covered (see report).")
         for part in chunks(text):
             await ch.send(part)
-        today = datetime.datetime.now(TZ).date().isoformat()
+        today = (window[2] if window else datetime.datetime.now(TZ)).date().isoformat()
         await self.store.add_snapshot({
             "date": today,
             "record": day["team_last_matches"],
