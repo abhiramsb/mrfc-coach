@@ -2,8 +2,20 @@
 from collections import defaultdict
 
 
+import datetime
 import json
 import os
+from zoneinfo import ZoneInfo
+
+_TZ = ZoneInfo(os.getenv("COACH_TZ", "Asia/Kolkata"))
+
+
+def played_at(ts):
+    """'Sat 19 Dec 22:36' in the club's timezone."""
+    try:
+        return datetime.datetime.fromtimestamp(int(ts), _TZ).strftime("%a %d %b %H:%M")
+    except (TypeError, ValueError, OSError):
+        return None
 
 # EA's match data only gives a broad position (goalkeeper/defender/midfielder/forward).
 # If another field in the match data separates e.g. CAM from winger, set ROLE_FIELD to its
@@ -141,6 +153,7 @@ def summarise(club_id, matches, members, last_n=15):
             bucket[key]["gf"] += gf
             bucket[key]["ga"] += ga
         match_log.append({
+            "played_at": played_at(m.get("timestamp")),
             "result": f"{res} {gf}-{ga}",
             "humans": len(mine),
             "opponent_humans": opp_n,

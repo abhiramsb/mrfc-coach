@@ -30,6 +30,25 @@ CAPTAIN_ROLE = os.getenv("CAPTAIN_ROLE", "MRFC Captain")
 SQUAD_ROLE = os.getenv("SQUAD_ROLE", "MRFC Squad")
 
 
+def _fmt(ts):
+    return datetime.datetime.fromtimestamp(ts, TZ).strftime("%a %d %b %H:%M")
+
+
+def report_info(matches):
+    """Today's day/date and the span of games, in the club's timezone."""
+    now = datetime.datetime.now(TZ)
+    ts = [m["timestamp"] for m in matches if m.get("timestamp")]
+    zone = now.strftime("%Z") or str(TZ)
+    span = f"{_fmt(min(ts))} to {_fmt(max(ts))} {zone}" if ts else "no games"
+    return {"today": now.strftime("%A, %d %B %Y"), "time_now": now.strftime("%H:%M ") + zone,
+            "games_covered": len(matches), "period": span}
+
+
+def header(label, matches):
+    i = report_info(matches)
+    return f"\U0001F4C5 **{label} \u2014 {i['today']}**\n\U0001F3AE {i['games_covered']} games \u00b7 {i['period']}\n\n"
+
+
 def chunks(text, size=1900):
     """Split a long report on paragraph/line boundaries into Discord-sized messages."""
     out, cur = [], ""
@@ -154,9 +173,11 @@ class CoachCog(commands.Cog):
                 await interaction.followup.send(part[:2000])
             return
         try:
-            summary, _ = await self._summary(max(3, min(matches, 40)))
+            n = max(3, min(matches, 40))
+            summary, all_matches = await self._summary(n)
             summary["coach_memory"] = self._memory()
-            text = await self.coach.team_report(summary, question)
+            summary["report"] = report_info(all_matches[:n])
+            text = header("Team report", all_matches[:n]) + await self.coach.team_report(summary, question)
         except Exception as e:
             return await interaction.followup.send(f"Couldn't fetch/coach: `{type(e).__name__}: {e}`")
         if not owner:
@@ -183,9 +204,12 @@ class CoachCog(commands.Cog):
                 await interaction.followup.send(part[:2000])
             return
         try:
-            summary, _ = await self._summary()
+            summary, all_matches = await self._summary()
             summary["coach_memory"] = self._memory()
+            summary["report"] = report_info(all_matches[:15])
             text = await self.coach.player_report(summary, player)
+            if text:
+                text = header(f"Player report: {player}", all_matches[:15]) + text
         except Exception as e:
             return await interaction.followup.send(f"Couldn't fetch/coach: `{type(e).__name__}: {e}`")
         if not text:
@@ -194,6 +218,44 @@ class CoachCog(commands.Cog):
             await self.limits.put(key, text)
         for part in chunks(text):
             await interaction.followup.send(part)
+
+    @app_commands.command(name="debrief",
+                          description="Owner only: run the daily debrief now")
+    @app_commands.describe(hours="How many hours back to cover (default 24, max 168)",
+                           here="Post in this channel instead of the debrief channel")
+    async def debrief_cmd(self, interaction: discord.Interaction, hours: int = 24,
+                          here: bool = False):
+        if not await self.bot.is_owner(interaction.user):
+            return await interaction.response.send_message("Owner only.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await self.ready.wait()
+        hours = max(1, min(hours, 168))
+        try:
+            summary, matches = await self._summary()
+        except Exception as e:
+            return await interaction.followup.send(
+                f"Couldn't fetch matches: `{type(e).__name__}: {e}`", ephemeral=True)
+        cutoff = time.time() - hours * 3600
+        recent = [m for m in matches if m.get("timestamp", 0) >= cutoff]
+        if not recent:
+            return await interaction.followup.send(
+                f"No games in the last {hours}h, nothing to debrief.", ephemeral=True)
+        ch = interaction.channel
+        if self.auto_channel_id and not here:
+            try:
+                ch = self.bot.get_channel(self.auto_channel_id) or await self.bot.fetch_channel(self.auto_channel_id)
+            except Exception as e:
+                return await interaction.followup.send(
+                    f"Can't reach the debrief channel ({type(e).__name__}); retry with here:True.",
+                    ephemeral=True)
+        try:
+            await self._debrief(ch, summary, recent,
+                                "Daily debrief" if hours == 24 else f"Debrief (last {hours}h)")
+        except Exception as e:
+            return await interaction.followup.send(
+                f"Debrief failed: `{type(e).__name__}: {e}`", ephemeral=True)
+        await interaction.followup.send(
+            f"Posted a debrief of {len(recent)} games in <#{ch.id}>.", ephemeral=True)
 
     @app_commands.command(name="coachdata",
                           description="Owner only: show which role fields EA's match data has")
@@ -300,14 +362,15 @@ class CoachCog(commands.Cog):
         if not self.watch.is_running():
             self.watch.restart()
 
-    async def _debrief(self, ch, summary, recent):
+    async def _debrief(self, ch, summary, recent, label="Daily debrief"):
         day = summarise(CLUB_ID, recent, {"members": []}, last_n=len(recent))
+        day["report"] = report_info(recent)
         day["season_context"] = summary["team_last_matches"]
         day["alltime_member_stats"] = summary["alltime_member_stats"]
         day["season_players_by_role"] = summary["players_by_role"]  # long-run form per role
         day["coach_memory"] = self._memory()
-        text = await self.coach.team_report(
-            day, "Daily debrief of the matches played in the last 24 hours.")
+        text = header(label, recent) + await self.coach.team_report(
+            day, "Daily debrief of the matches played in the period covered (see report).")
         for part in chunks(text):
             await ch.send(part)
         today = datetime.datetime.now(TZ).date().isoformat()
