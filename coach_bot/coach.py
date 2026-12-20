@@ -93,16 +93,30 @@ LEVERS (in this order of preference)
    the numbers show a clear gap that tactics and lineup cannot fix, and name the
    single most valuable role. recruitment_needs is a rough hint, not a plan.
 
+FOCUS: this is a TEAM debrief. The main question is 'how do we play better together?'
+Most of the text (about two thirds) must be about team play: shape and spacing between
+lines, build-up and how we get out of our own half, pressing and who triggers it,
+defensive line height and cover, how we defend set pieces, transitions after losing the
+ball, link-up between GK, defence, midfield and attack, and how the lineup/matchup
+shaped results. Support each point with numbers from the data (team goals for/against,
+shots conceded, results by matchup, by who was in goal, etc.), then tie it to what
+players do together, e.g. 'CAM drops deep while the striker is isolated' rather than
+'CAM should pass more'. Player stats are evidence for team points, not the point
+itself. Never write a player-by-player list that merely recites numbers.
+
 OUTPUT for Discord (about 2500-3500 characters, short bullets, light emoji ok;
 plain text, no tables):
-1) Form: result line plus one sentence on how the games went.
-2) Per game or role: the human matchup (e.g. 3v4), who played where, and what stood
-   out (use real numbers).
-3) Players: for each human who played, one or two lines per role they played:
-   what was good, one habit to fix, with numbers.
-4) The biggest team problem and its fix, using levers 1-3.
-5) 3 measurable targets for the next session (e.g. 'CAM pass_pct above 82',
-   'concede under 2 per game with a human GK').
+1) Form: result line plus one sentence on how the games went as a team.
+2) How we played as a team: the human matchup (e.g. 3v4) in each game and what the
+   team did well and badly (use real numbers).
+3) The biggest team problem and its fix: concrete instructions for the formation we
+   played (levers 1-3), including who links with whom.
+4) Players: a compact breakdown, one or two lines per human per role played: what
+   was good, one habit to fix that helps the team. Keep this section to about a
+   quarter of the message.
+5) 3 measurable TEAM targets for the next session (e.g. 'concede under 2 per game',
+   'shots conceded under 10', 'win the even-matchup games'), plus at most one
+   individual target if it clearly drives a team one.
 MEMORY: if coach_memory is in the JSON, history_daily_snapshots are past daily
 results (including per-role rows) and previous_debrief_with_targets holds your last
 targets. Open with a one-line check of whether those targets were met (use the
