@@ -419,7 +419,11 @@ class CoachCog(commands.Cog):
             "gk_split": day["human_goalkeeper_split"],
             "by_human_edge": day["results_by_human_edge"],
         })
-        self.store.data["last_debrief"] = {"date": today, "text": text[:3500]}
+        # keep the WHOLE text: the targets are at the end, cutting it off made the next
+        # debrief say "previous targets were cut off". Don't let an older day replace a newer one.
+        prev = self.store.data.get("last_debrief")
+        if not prev or prev.get("date", "") <= today:
+            self.store.data["last_debrief"] = {"date": today, "text": text[:9000]}
         await self.store.save()
 
     @watch.before_loop
