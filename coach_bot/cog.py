@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from .analysis import compact_match, match_key, summarise
+from .clubs import as_primary, club_ids, merge_members
 from .coach import Coach
 from .ea_client import EAClient
 from .limits import Limiter, human
@@ -18,6 +19,8 @@ if not CLUB_ID:
     raise RuntimeError(
         "CLUB_ID is not set. Set it to MRFC Academy's EA club ID (see .env.example)."
     )
+CLUB_IDS = club_ids(CLUB_ID)       # every club counted as our team
+CLUB_ID = CLUB_IDS[0]              # primary: all matches are filed under this ID
 PLATFORM = os.getenv("PLATFORM", "common-gen5")
 TEAM_WINDOW = 24 * 3600          # /coach: once per 24h (team-wide)
 PLAYER_WINDOW = 7 * 24 * 3600    # /coachplayer: once per week per player
@@ -169,11 +172,19 @@ class CoachCog(commands.Cog):
             print(f"[collect] stored {added} new, refreshed {changed}, {len(merged)} in history")
         return merged
 
+    async def _fetch_matches(self):
+        """Latest matches of all our clubs, as if one club had played them."""
+        out = []
+        for cid in CLUB_IDS:
+            out.extend(as_primary(m, cid, CLUB_ID) for m in await self.ea.all_matches(cid))
+        out.sort(key=lambda m: m.get("timestamp", 0), reverse=True)
+        return out
+
     @tasks.loop(minutes=20)
     async def collect(self):
         """Cheap poll (no LLM tokens) so no game is missed between debriefs."""
         try:
-            await self._ingest(await self.ea.all_matches(CLUB_ID))
+            await self._ingest(await self._fetch_matches())
         except Exception as e:
             print(f"[collect] failed: {e!r}")
 
@@ -182,8 +193,8 @@ class CoachCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def _summary(self, last_n=15):
-        matches = await self._ingest(await self.ea.all_matches(CLUB_ID))
-        members = await self.ea.member_stats(CLUB_ID)
+        matches = await self._ingest(await self._fetch_matches())
+        members = merge_members([await self.ea.member_stats(c) for c in CLUB_IDS])
         return summarise(CLUB_ID, matches, members, last_n), matches
 
     @app_commands.command(name="coach", description="Coach the team from recent EA stats")
@@ -297,7 +308,7 @@ class CoachCog(commands.Cog):
             return await interaction.response.send_message("Owner only.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            matches = (await self.ea.all_matches(CLUB_ID))[:15]
+            matches = (await self._fetch_matches())[:15]
         except Exception as e:
             return await interaction.followup.send(f"Couldn't fetch: `{e}`", ephemeral=True)
         seen, sample = {}, None

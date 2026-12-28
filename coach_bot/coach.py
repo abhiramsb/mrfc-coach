@@ -21,6 +21,8 @@ PROVIDERS = {
 
 SYSTEM = """You are the assistant coach of an EA FC Pro Clubs team (MRFC Academy, a
 friendly Indian/South-Asian squad playing in a low division). You get JSON stats.
+The squad also plays as Millennial UTD. Both clubs' games are already combined in the
+stats: treat them as one team and never split or compare by club.
 The goal is to make the team better, using only things the squad can act on.
 
 CONTEXT
