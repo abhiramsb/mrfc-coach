@@ -53,6 +53,26 @@ def day_window(days_ago=0, at=None):
     return start.timestamp(), end.timestamp(), start, end
 
 
+def week_window(at=None):
+    """The 7 gaming days ending with the one in progress: (start_dt, end_dt)."""
+    now = at or datetime.datetime.now(TZ)
+    end = now.replace(hour=DAY_START_HOUR, minute=0, second=0, microsecond=0)
+    if now >= end:
+        end += datetime.timedelta(days=1)
+    return end - datetime.timedelta(days=7), end
+
+
+def player_header(player, at=None):
+    """First lines of a player report: which week, and the once-a-week rule."""
+    now = at or datetime.datetime.now(TZ)
+    start, end = week_window(now)
+    last = end - datetime.timedelta(days=1)
+    again = now + datetime.timedelta(seconds=PLAYER_WINDOW)
+    return (f"\U0001F4C5 **Analysis of {player} for the week {start:%a %d %b} to {last:%a %d %b %Y}**\n"
+            f"\u23F3 This analysis can only be run once a week per player. "
+            f"Next one from {again:%a %d %b, %H:%M}.\n")
+
+
 def in_window(matches, start_ts, end_ts):
     return [m for m in matches if start_ts <= m.get("timestamp", 0) < end_ts]
 
@@ -238,26 +258,32 @@ class CoachCog(commands.Cog):
                 f"Only **{SQUAD_ROLE}** members can use this command.", ephemeral=True)
         await interaction.response.defer(thinking=True)
         await self.ready.wait()
-        key = "player:" + player.strip().lower()
+        key = "weekly:" + player.strip().lower()   # new key: drops reports saved in the old format
         cached, left = (None, 0) if owner else self.limits.get(key, PLAYER_WINDOW)
         if cached:
-            parts = chunks(cached)
-            parts[-1] += (f"\n\n*Latest report for {player} (limit: once per week "
-                          f"per player). New one in {human(left)}.*")
-            for part in parts:
+            for part in chunks(cached):   # its header gives the week and next run
                 await interaction.followup.send(part[:2000])
             return
         try:
-            summary, all_matches = await self._summary()
-            summary["coach_memory"] = self._memory()
-            summary["report"] = report_info(all_matches[:15])
-            text = await self.coach.player_report(summary, player)
+            matches = await self._ingest(await self._fetch_matches())
+            begin, end = week_window()
+            week = in_window(matches, begin.timestamp(), end.timestamp())
+            members = merge_members([await self.ea.member_stats(cid) for cid in CLUB_IDS])
+            summary = summarise(CLUB_ID, week, members, last_n=len(week))
+            text = None
+            if any(r["name"].lower() == player.strip().lower()
+                   for r in summary["players_in_recent_matches"]):
+                summary["coach_memory"] = self._memory()
+                summary["report"] = report_info(week)
+                text = await self.coach.player_report(summary, player.strip())
             if text:
-                text = header(f"Player report: {player}", all_matches[:15]) + text
+                info = report_info(week)
+                text = (player_header(player.strip())
+                        + f"\U0001F3AE {info['games_covered']} team games \u00b7 {info['period']}\n\n" + text)
         except Exception as e:
             return await interaction.followup.send(f"Couldn't fetch/coach: `{type(e).__name__}: {e}`")
         if not text:
-            return await interaction.followup.send(f"No data found for `{player}`.")
+            return await interaction.followup.send(f"No games found for `{player}` this week.")
         if not owner:
             await self.limits.put(key, text)
         for part in chunks(text):
